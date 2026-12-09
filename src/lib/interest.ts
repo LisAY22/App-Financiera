@@ -3,13 +3,23 @@ import type { Compounding } from "@/db/schema";
 import { fromIso, type IsoDate } from "./periods";
 import type { Cents } from "./money";
 
+/** En el orden en que se ofrecen en el formulario: lo más común primero. */
 export const COMPOUNDING_LABELS: Record<Compounding, string> = {
-  daily: "Diaria",
   monthly: "Mensual",
-  quarterly: "Trimestral",
   annual: "Anual",
+  quarterly: "Trimestral",
+  daily: "Diaria",
+  simple: "No capitaliza (interés simple)",
 };
 
+/** Texto corto para pistas: «Capitaliza mensual», «Interés simple». */
+export function compoundingHint(compounding: Compounding): string {
+  return compounding === "simple"
+    ? "Interés simple, sin capitalizar"
+    : `Capitalización ${COMPOUNDING_LABELS[compounding].toLowerCase()}`;
+}
+
+/** Periodos de capitalización por año. `simple` no capitaliza: devuelve 0. */
 export function periodsPerYear(compounding: Compounding): number {
   switch (compounding) {
     case "daily":
@@ -20,6 +30,8 @@ export function periodsPerYear(compounding: Compounding): number {
       return 4;
     case "annual":
       return 1;
+    case "simple":
+      return 0;
   }
 }
 
@@ -31,6 +43,7 @@ export type InterestConfig = {
 
 /**
  * Interés compuesto: A = P (1 + r/n)^(n·t)
+ * Interés simple (no capitaliza): A = P (1 + r·t)
  *
  * Devuelve el monto final en centavos, redondeado al centavo. La proyección es
  * una estimación: la app nunca la suma sola al saldo, solo la muestra hasta que
@@ -43,6 +56,7 @@ export function futureValue(
 ): Cents {
   if (years <= 0 || annualRate <= 0) return principal;
   const n = periodsPerYear(compounding);
+  if (n === 0) return Math.round(principal * (1 + annualRate * years));
   return Math.round(principal * Math.pow(1 + annualRate / n, n * years));
 }
 

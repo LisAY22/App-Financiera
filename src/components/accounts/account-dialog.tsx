@@ -6,6 +6,11 @@ import type { Account, AccountType, Compounding } from "@/db/schema";
 import { saveAccount } from "@/actions/accounts";
 import { COMPOUNDING_LABELS } from "@/lib/interest";
 import { todayIso } from "@/lib/periods";
+import {
+  ACCOUNT_TYPES,
+  ACCOUNT_TYPE_ORDER,
+  supportsInterest,
+} from "@/components/accounts/account-meta";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -28,11 +33,11 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 
-const TYPE_OPTIONS: { value: AccountType; label: string; hint: string }[] = [
-  { value: "bank", label: "Banco", hint: "Cuenta corriente o de nómina" },
-  { value: "cash", label: "Efectivo", hint: "El dinero que traes encima" },
-  { value: "savings", label: "Ahorro", hint: "Puede generar intereses" },
-];
+const TYPE_OPTIONS = ACCOUNT_TYPE_ORDER.map((value) => ({
+  value,
+  label: ACCOUNT_TYPES[value].label,
+  hint: ACCOUNT_TYPES[value].hint,
+}));
 
 export function AccountDialog({
   account,
@@ -60,7 +65,8 @@ export function AccountDialog({
   );
   const [startDate, setStartDate] = useState(account?.interestStartDate ?? todayIso());
 
-  const isSavings = type === "savings";
+  const canEarnInterest = supportsInterest(type);
+  const withInterest = canEarnInterest && interestEnabled;
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -73,10 +79,10 @@ export function AccountDialog({
         type,
         institution,
         initialBalance: initialBalance || "0",
-        interestEnabled: isSavings && interestEnabled,
-        interestAnnualRate: isSavings && interestEnabled ? rate : undefined,
-        interestCompounding: isSavings && interestEnabled ? compounding : undefined,
-        interestStartDate: isSavings && interestEnabled ? startDate : undefined,
+        interestEnabled: withInterest,
+        interestAnnualRate: withInterest ? rate : undefined,
+        interestCompounding: withInterest ? compounding : undefined,
+        interestStartDate: withInterest ? startDate : undefined,
       });
 
       if (!result.ok) {
@@ -175,13 +181,15 @@ export function AccountDialog({
             </div>
           </div>
 
-          {isSavings && (
+          {canEarnInterest && (
             <section className="space-y-3 rounded-xl border border-border bg-muted/40 p-3">
               <label className="flex items-center justify-between gap-3">
                 <span>
                   <span className="block text-sm font-medium">Genera intereses</span>
                   <span className="block text-xs text-muted-foreground">
-                    Actívalo cuando pases el ahorro a una cuenta que sí pague.
+                    {type === "emergency"
+                      ? "Actívalo si el fondo está en una cuenta o inversión que paga."
+                      : "Actívalo cuando pases el ahorro a una cuenta que sí pague."}
                   </span>
                 </span>
                 <Switch checked={interestEnabled} onCheckedChange={setInterestEnabled} />
@@ -209,7 +217,9 @@ export function AccountDialog({
                     </div>
 
                     <div className="space-y-1.5">
-                      <Label className="text-xs text-muted-foreground">Capitaliza</Label>
+                      <Label className="text-xs text-muted-foreground">
+                        ¿Cada cuánto capitaliza?
+                      </Label>
                       <Select
                         items={COMPOUNDING_LABELS}
                         value={compounding}
@@ -228,6 +238,12 @@ export function AccountDialog({
                       </Select>
                     </div>
                   </div>
+
+                  <p className="text-xs text-muted-foreground">
+                    {compounding === "simple"
+                      ? "Sin capitalizar: los intereses no generan más intereses, siempre se calculan sobre el capital."
+                      : "Capitalizable: cada periodo los intereses se suman al capital y también generan intereses."}
+                  </p>
 
                   <div className="space-y-1.5">
                     <Label className="text-xs text-muted-foreground">Desde cuándo</Label>

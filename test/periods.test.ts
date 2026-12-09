@@ -4,6 +4,7 @@ import {
   enumerateBuckets,
   formatRangeLabel,
   isIsoDate,
+  lastCompleteMonths,
   previousRange,
   rangeFromParams,
   resolveRange,
@@ -133,5 +134,17 @@ describe("rango personalizado", () => {
       "20 dic 2025 – 10 ene 2026",
     );
     expect(formatRangeLabel({ from: "2026-03-01", to: "2026-03-01" })).toBe("1 mar 2026");
+  });
+});
+
+describe("lastCompleteMonths", () => {
+  it("toma los meses completos anteriores, sin el mes en curso", () => {
+    const range = lastCompleteMonths(3, new Date(2026, 11, 9));
+    expect(range).toEqual({ from: "2026-09-01", to: "2026-11-30" });
+  });
+
+  it("cruza el cambio de año", () => {
+    const range = lastCompleteMonths(3, new Date(2026, 0, 15));
+    expect(range).toEqual({ from: "2025-10-01", to: "2025-12-31" });
   });
 });

@@ -14,7 +14,7 @@ import { Sparkles } from "lucide-react";
 import type { Compounding } from "@/db/schema";
 import type { Cents } from "@/lib/money";
 import type { ProjectionPoint } from "@/lib/interest";
-import { COMPOUNDING_LABELS } from "@/lib/interest";
+import { compoundingHint } from "@/lib/interest";
 import { todayIso, formatDateLabel } from "@/lib/periods";
 import { recordInterest } from "@/actions/accounts";
 import { axisProps, gridProps } from "@/lib/chart-theme";
@@ -62,7 +62,7 @@ export function InterestPanel({
         <StatCard
           label="Tasa anual"
           value={rateLabel}
-          hint={`Capitalización ${COMPOUNDING_LABELS[compounding].toLowerCase()}`}
+          hint={compoundingHint(compounding)}
         />
         <StatCard
           label="Interés devengado"
@@ -83,7 +83,7 @@ export function InterestPanel({
       </div>
 
       <Panel
-        title="Proyección del ahorro"
+        title="Proyección con intereses"
         description="Comparada contra dejarlo quieto sin intereses"
         action={<RecordInterestDialog accountId={accountId} suggested={accrued} />}
       >

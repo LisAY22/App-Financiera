@@ -11,6 +11,9 @@ import { TransactionList } from "@/components/transactions/transaction-list";
 import { AccountDialog } from "@/components/accounts/account-dialog";
 import { AccountActions } from "@/components/accounts/account-actions";
 import { InterestPanel } from "@/components/accounts/interest-panel";
+import { ACCOUNT_TYPES, supportsInterest } from "@/components/accounts/account-meta";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { LifeBuoy } from "lucide-react";
 
 export default async function CuentaPage(props: PageProps<"/cuentas/[id]">) {
   const userId = await requireUserId();
@@ -54,14 +57,7 @@ export default async function CuentaPage(props: PageProps<"/cuentas/[id]">) {
     <>
       <PageHeader
         title={account.name}
-        description={
-          account.institution ??
-          (account.type === "savings"
-            ? "Cuenta de ahorro"
-            : account.type === "cash"
-              ? "Efectivo"
-              : "Cuenta de banco")
-        }
+        description={account.institution ?? ACCOUNT_TYPES[account.type].longLabel}
         action={
           <div className="flex gap-2">
             <AccountDialog account={account} />
@@ -96,12 +92,32 @@ export default async function CuentaPage(props: PageProps<"/cuentas/[id]">) {
         />
       )}
 
-      {account.type === "savings" && !account.interestEnabled && (
-        <Panel className="mt-4" title="¿Este ahorro va a generar intereses?">
+      {account.type === "emergency" && (
+        <Alert className="mt-4">
+          <LifeBuoy className="size-4" />
+          <AlertDescription className="text-sm">
+            Este es tu fondo de emergencia: no cuenta como dinero disponible. Sácalo
+            solo para emergencias reales
+            {hasInterest
+              ? "; retirarlo antes de tiempo puede hacerte perder intereses."
+              : "."}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {supportsInterest(account.type) && !account.interestEnabled && (
+        <Panel
+          className="mt-4"
+          title={
+            account.type === "emergency"
+              ? "¿Este fondo va a generar intereses?"
+              : "¿Este ahorro va a generar intereses?"
+          }
+        >
           <p className="text-sm text-muted-foreground">
-            Hoy está como ahorro estático. Cuando lo pases a una cuenta que sí
-            pague, activa los intereses al editar la cuenta: la app te mostrará la
-            proyección y podrás registrar lo que el banco te abone.
+            Hoy está sin intereses. Si la cuenta paga, actívalos al editarla: pones
+            la tasa anual y si capitaliza cada mes, cada año o no capitaliza. La app
+            te mostrará la proyección y podrás registrar lo que el banco te abone.
           </p>
         </Panel>
       )}

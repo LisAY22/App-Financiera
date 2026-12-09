@@ -89,12 +89,16 @@ export async function getAccountWithBalance(
 }
 
 export type NetWorth = {
-  /** Suma de todas las cuentas */
+  /**
+   * Activos totales: la suma de TODAS las cuentas (disponible + ahorro +
+   * emergencia). Responde «cuánto dinero tengo en total», sin restar deudas.
+   */
   assets: Cents;
   /**
    * Lo que puedes gastar hoy: las cuentas de banco y efectivo.
    *
-   * El ahorro queda FUERA aunque sea tuyo y aunque sume al patrimonio. Sacarlo
+   * El ahorro y el fondo de emergencia quedan FUERA aunque sean tuyos y
+   * aunque sumen al patrimonio. Sacarlos
    * significa romper el ahorro —perder el interés, deshacer el plazo—, así que
    * contarlo como disponible haría creer que tienes margen donde no lo hay. Las
    * deudas tampoco entran: no viven en ninguna cuenta hasta que las pagas.
@@ -102,6 +106,11 @@ export type NetWorth = {
   liquid: Cents;
   /** Suma de las cuentas de tipo `savings`. Fuera de la liquidez a propósito. */
   savings: Cents;
+  /**
+   * Suma de los fondos de emergencia. Tampoco es liquidez: es dinero que solo
+   * se toca si algo sale mal, y sacarlo puede costar intereses.
+   */
+  emergency: Cents;
   /** Suma de lo que falta por pagar de las deudas abiertas */
   debt: Cents;
   /**
@@ -123,20 +132,30 @@ export async function getNetWorth(userId: string): Promise<NetWorth> {
   const [row] = await rawRows<{
     liquid: string | number;
     savings: string | number;
+    emergency: string | number;
     debt: string | number;
     receivable: string | number;
   }>(sql`
+    -- \`a.type::text\` y no \`a.type\`: comparar el enum contra 'emergency'
+    -- falla si la base aún no tiene ese valor (código desplegado antes que la
+    -- migración). Como texto, la consulta funciona en cualquier orden.
     SELECT
       COALESCE((
         SELECT SUM(${BALANCE_SQL})
         FROM accounts a
-        WHERE a.user_id = ${userId} AND a.archived = false AND a.type <> 'savings'
+        WHERE a.user_id = ${userId} AND a.archived = false
+          AND a.type::text IN ('bank', 'cash')
       ), 0) AS liquid,
       COALESCE((
         SELECT SUM(${BALANCE_SQL})
         FROM accounts a
-        WHERE a.user_id = ${userId} AND a.archived = false AND a.type = 'savings'
+        WHERE a.user_id = ${userId} AND a.archived = false AND a.type::text = 'savings'
       ), 0) AS savings,
+      COALESCE((
+        SELECT SUM(${BALANCE_SQL})
+        FROM accounts a
+        WHERE a.user_id = ${userId} AND a.archived = false AND a.type::text = 'emergency'
+      ), 0) AS emergency,
       COALESCE((
         SELECT SUM(GREATEST(
           d.original_amount - COALESCE((
@@ -154,8 +173,17 @@ export async function getNetWorth(userId: string): Promise<NetWorth> {
 
   const liquid = Number(row?.liquid ?? 0);
   const savings = Number(row?.savings ?? 0);
+  const emergency = Number(row?.emergency ?? 0);
   const debt = Number(row?.debt ?? 0);
   const receivable = Number(row?.receivable ?? 0);
-  const assets = liquid + savings;
-  return { assets, liquid, savings, debt, receivable, net: assets + receivable - debt };
+  const assets = liquid + savings + emergency;
+  return {
+    assets,
+    liquid,
+    savings,
+    emergency,
+    debt,
+    receivable,
+    net: assets + receivable - debt,
+  };
 }

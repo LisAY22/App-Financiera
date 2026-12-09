@@ -19,15 +19,19 @@ export async function createTestDb() {
   const client = new PGlite();
   const db = drizzle(client, { schema });
 
-  const migration = readFileSync(
-    path.resolve(__dirname, "../../drizzle/0000_init.sql"),
-    "utf8",
-  );
+  // Todas las migraciones, en el orden del journal de drizzle-kit.
+  const drizzleDir = path.resolve(__dirname, "../../drizzle");
+  const journal = JSON.parse(
+    readFileSync(path.join(drizzleDir, "meta/_journal.json"), "utf8"),
+  ) as { entries: { tag: string }[] };
 
-  // drizzle-kit separa las sentencias con este marcador.
-  for (const statement of migration.split("--> statement-breakpoint")) {
-    const trimmed = statement.trim();
-    if (trimmed) await client.exec(trimmed);
+  for (const { tag } of journal.entries) {
+    const migration = readFileSync(path.join(drizzleDir, `${tag}.sql`), "utf8");
+    // drizzle-kit separa las sentencias con este marcador.
+    for (const statement of migration.split("--> statement-breakpoint")) {
+      const trimmed = statement.trim();
+      if (trimmed) await client.exec(trimmed);
+    }
   }
 
   async function rawRows<T extends Record<string, unknown>>(query: SQL): Promise<T[]> {

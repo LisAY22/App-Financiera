@@ -8,6 +8,7 @@ import { parseMoney, splitEvenly, toUnits, type Cents } from "@/lib/money";
 import { todayIso } from "@/lib/periods";
 import { saveTransaction, type EditableTransaction } from "@/actions/transactions";
 import { useMoneyFormatter } from "@/components/settings-provider";
+import { ACCOUNT_TYPES, isReserved } from "@/components/accounts/account-meta";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -100,6 +101,10 @@ export function TransactionForm({
     () => categories.filter((c) => c.kind === (type === "income" ? "income" : "expense")),
     [categories, type],
   );
+
+  // Sacar dinero de ahorro o de emergencia merece un aviso: no es disponible.
+  const source = type === "income" ? undefined : accounts.find((a) => a.id === fromAccountId);
+  const reservedSource = source && isReserved(source.type) ? source : undefined;
 
   const totalCents = parseMoney(amount) ?? 0;
   const splitTotal = splits.reduce((sum, s) => sum + (parseMoney(s.amount) ?? 0), 0);
@@ -246,6 +251,21 @@ export function TransactionForm({
             </Select>
           </Field>
         </div>
+      )}
+
+      {reservedSource && (
+        <Alert>
+          <AlertDescription>
+            Estás sacando dinero de{" "}
+            <span className="font-medium text-foreground">{reservedSource.name}</span>,{" "}
+            {reservedSource.type === "emergency"
+              ? "tu fondo de emergencia. Úsalo solo si de verdad es una emergencia"
+              : "tu ahorro, que no cuenta como disponible"}
+            {reservedSource.interestEnabled
+              ? ": retirarlo puede hacerte perder intereses."
+              : "."}
+          </AlertDescription>
+        </Alert>
       )}
 
       <Field label="Descripción" error={fieldError("description")}>
@@ -481,6 +501,11 @@ function AccountSelect({
         {options.map((a) => (
           <SelectItem key={a.id} value={a.id}>
             {a.name}
+            {isReserved(a.type) && (
+              <span className="ml-1 text-xs text-muted-foreground">
+                · {ACCOUNT_TYPES[a.type].label}
+              </span>
+            )}
           </SelectItem>
         ))}
       </SelectContent>

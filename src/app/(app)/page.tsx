@@ -1,57 +1,61 @@
 import Link from "next/link";
-import { ArrowRight, Banknote, HandCoins, PiggyBank, Wallet } from "lucide-react";
+import { ArrowRight, HandCoins, Wallet } from "lucide-react";
 import { requireUserId } from "@/auth";
 import { getAccountsWithBalances, getNetWorth } from "@/lib/queries/balances";
-import { getCategoryBreakdown, getKpis } from "@/lib/queries/analytics";
+import {
+  getAverageMonthlyExpense,
+  getCategoryBreakdown,
+  getKpis,
+} from "@/lib/queries/analytics";
 import { getPendingReceivablesTotal } from "@/lib/queries/receivables";
 import { getDebts } from "@/lib/queries/debts";
 import { getTransactions } from "@/lib/queries/transactions";
 import { getSettings } from "@/lib/queries/lookups";
-import { previousRange, resolveRange } from "@/lib/periods";
+import { lastCompleteMonths, previousRange, resolveRange } from "@/lib/periods";
 import { formatMoney } from "@/lib/money";
-import type { AccountType } from "@/db/schema";
 import { EmptyState, PageHeader, Panel, StatCard } from "@/components/shell";
 import { Amount } from "@/components/amount";
+import { ACCOUNT_TYPES } from "@/components/accounts/account-meta";
+import { EmergencyCoverage } from "@/components/accounts/emergency-coverage";
 import { CategoryBreakdown } from "@/components/charts/category-chart";
 import { TransactionList } from "@/components/transactions/transaction-list";
 import { Button } from "@/components/ui/button";
-
-const ACCOUNT_ICON: Record<AccountType, typeof Wallet> = {
-  bank: Banknote,
-  cash: Wallet,
-  savings: PiggyBank,
-};
-
-const ACCOUNT_LABEL: Record<AccountType, string> = {
-  bank: "Banco",
-  cash: "Efectivo",
-  savings: "Ahorro",
-};
 
 export default async function DashboardPage() {
   const userId = await requireUserId();
   const range = resolveRange("this-month");
 
-  const [accounts, netWorth, kpis, categories, receivable, debts, recent, settings] =
-    await Promise.all([
-      getAccountsWithBalances(userId),
-      getNetWorth(userId),
-      getKpis(userId, range, "month"),
-      getCategoryBreakdown(userId, range, previousRange(range), "expense"),
-      getPendingReceivablesTotal(userId),
-      getDebts(userId),
-      getTransactions(userId, {}, { limit: 6 }),
-      getSettings(userId),
-    ]);
+  const [
+    accounts,
+    netWorth,
+    kpis,
+    categories,
+    receivable,
+    debts,
+    recent,
+    settings,
+    avgMonthlyExpense,
+  ] = await Promise.all([
+    getAccountsWithBalances(userId),
+    getNetWorth(userId),
+    getKpis(userId, range, "month"),
+    getCategoryBreakdown(userId, range, previousRange(range), "expense"),
+    getPendingReceivablesTotal(userId),
+    getDebts(userId),
+    getTransactions(userId, {}, { limit: 6 }),
+    getSettings(userId),
+    getAverageMonthlyExpense(userId, lastCompleteMonths(3)),
+  ]);
 
   const money = (cents: number) => formatMoney(cents, settings);
   const owed = debts.filter((d) => !d.settled).reduce((sum, d) => sum + d.remaining, 0);
+  const hasEmergency = accounts.some((a) => a.type === "emergency");
 
   // Lo que queda fuera del disponible, dicho con su monto. Nombrarlo evita la
-  // duda de «¿y dónde está el resto?» al comparar con el patrimonio neto.
-  const outOfReach = [
+  // duda de «¿y dónde está el resto?» al comparar con los activos totales.
+  const reserved = [
     netWorth.savings > 0 ? `${money(netWorth.savings)} de ahorro` : null,
-    owed > 0 ? `${money(owed)} que debes` : null,
+    netWorth.emergency > 0 ? `${money(netWorth.emergency)} de emergencia` : null,
   ].filter((part): part is string => part !== null);
 
   if (accounts.length === 0) {
@@ -59,7 +63,7 @@ export default async function DashboardPage() {
       <>
         <PageHeader
           title="Bienvenida"
-          description="Primero registra tus cuentas: los dos bancos, el efectivo y el ahorro."
+          description="Primero registra tus cuentas: bancos, efectivo, ahorro y fondo de emergencia."
         />
         <EmptyState
           icon={<Wallet className="size-8" />}
@@ -79,18 +83,43 @@ export default async function DashboardPage() {
     <>
       <PageHeader title="Resumen" description="Cómo estás este mes." />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-5">
-        {/* La liquidez va primero y es la tarjeta destacada: el patrimonio neto
-            cuenta ahorro que no puedes tocar, así que responde «cuánto valgo»,
-            no «cuánto puedo gastar hoy», que es la pregunta del día a día. */}
+      {/* Tres preguntas distintas, de la más cotidiana a la más completa:
+          «¿cuánto puedo gastar?» (líquido), «¿cuánto tengo en total?»
+          (activos totales) y «¿cuánto valgo?» (patrimonio neto, con deudas). */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard
           tone="primary"
-          label="Disponible ahora"
+          label="Disponible (líquido)"
           value={money(netWorth.liquid)}
           hint={
-            outOfReach.length > 0
-              ? `No incluye ${outOfReach.join(" ni ")}`
+            reserved.length > 0
+              ? `Banco y efectivo. No incluye ${reserved.join(" ni ")}`
               : "Banco y efectivo"
+          }
+        />
+        <StatCard
+          label="Activos totales"
+          value={money(netWorth.assets)}
+          hint={
+            reserved.length > 0
+              ? `${money(netWorth.liquid)} disponible + ${reserved.join(" + ")}`
+              : "Todo el dinero en tus cuentas"
+          }
+        />
+        <StatCard
+          label="Fondo de emergencia"
+          value={money(netWorth.emergency)}
+          hint={
+            hasEmergency ? (
+              <EmergencyCoverage
+                emergency={netWorth.emergency}
+                avgMonthlyExpense={avgMonthlyExpense}
+              />
+            ) : (
+              <Link href="/cuentas" className="underline-offset-2 hover:underline">
+                Crea una cuenta de tipo Emergencia
+              </Link>
+            )
           }
         />
         <StatCard
@@ -105,9 +134,12 @@ export default async function DashboardPage() {
                 ]
                   .filter(Boolean)
                   .join(" ")
-              : `${money(netWorth.assets)} repartidos en tus cuentas`
+              : "Activos totales, sin deudas pendientes"
           }
         />
+      </div>
+
+      <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-3">
         <StatCard
           label="Ingresos del mes"
           value={<Amount cents={kpis.totalIncome} />}
@@ -143,7 +175,7 @@ export default async function DashboardPage() {
 
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {accounts.map((account) => {
-            const Icon = ACCOUNT_ICON[account.type];
+            const { icon: Icon, label } = ACCOUNT_TYPES[account.type];
             return (
               <Link
                 key={account.id}
@@ -156,7 +188,7 @@ export default async function DashboardPage() {
                 <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                   <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
                     <Icon className="size-4 shrink-0" />
-                    <span className="truncate">{ACCOUNT_LABEL[account.type]}</span>
+                    <span className="truncate">{label}</span>
                   </span>
                   {account.interestEnabled && (
                     <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[10px] font-medium text-accent-foreground">

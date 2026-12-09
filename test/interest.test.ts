@@ -75,6 +75,26 @@ describe("accruedInterest", () => {
   });
 });
 
+describe("interés simple (no capitaliza)", () => {
+  const simple = { annualRate: 0.1, compounding: "simple" } as const;
+
+  it("no capitaliza: 10 % sobre 1000.00 por 2 años son 200.00, no 210.00", () => {
+    expect(futureValue(100000, simple, 2)).toBe(120000);
+    expect(futureValue(100000, { ...simple, compounding: "annual" }, 2)).toBe(121000);
+  });
+
+  it("no tiene periodos de capitalización", () => {
+    expect(periodsPerYear("simple")).toBe(0);
+  });
+
+  it("devenga proporcional a los días", () => {
+    // Medio año (181 días de 365) de 10 % sobre 1000.00
+    expect(accruedInterest(100000, simple, "2026-01-01", "2026-07-01")).toBe(
+      Math.round(100000 * 0.1 * (181 / 365)),
+    );
+  });
+});
+
 describe("projectionSeries", () => {
   it("arranca en el saldo actual y compara contra no tener intereses", () => {
     const series = projectionSeries(100000, { annualRate: 0.1, compounding: "annual" }, 3);

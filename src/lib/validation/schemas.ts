@@ -28,8 +28,8 @@ export const isoDateSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha inválida (usa AAAA-MM-DD)");
 
-export const accountTypeSchema = z.enum(["bank", "cash", "savings"]);
-export const compoundingSchema = z.enum(["daily", "monthly", "quarterly", "annual"]);
+export const accountTypeSchema = z.enum(["bank", "cash", "savings", "emergency"]);
+export const compoundingSchema = z.enum(["daily", "monthly", "quarterly", "annual", "simple"]);
 export const categoryKindSchema = z.enum(["income", "expense"]);
 export const debtOriginSchema = z.enum([
   "purchase_untracked",
@@ -75,11 +75,11 @@ export const accountSchema = z
   })
   .superRefine((data, ctx) => {
     if (!data.interestEnabled) return;
-    if (data.type !== "savings") {
+    if (data.type !== "savings" && data.type !== "emergency") {
       ctx.addIssue({
         code: "custom",
         path: ["interestEnabled"],
-        message: "Los intereses solo aplican a cuentas de ahorro",
+        message: "Los intereses solo aplican a cuentas de ahorro o de emergencia",
       });
     }
     if (data.interestAnnualRate === null || data.interestAnnualRate <= 0) {
