@@ -97,10 +97,15 @@ export default async function CuentasPage() {
           const rate = parseRate(account.interestAnnualRate);
 
           return (
-            <li key={account.id}>
+            // El lápiz va fuera del enlace (un botón dentro de un <a> no es HTML
+            // válido), así que la tarjeta es el <li> y el enlace ocupa el resto.
+            <li
+              key={account.id}
+              className="flex items-center rounded-2xl border border-border bg-card pr-2 transition-colors has-[a:hover]:border-primary/40"
+            >
               <Link
                 href={`/cuentas/${account.id}`}
-                className="flex items-center gap-4 rounded-2xl border border-border bg-card p-4 transition-colors hover:border-primary/40"
+                className="flex min-w-0 flex-1 items-center gap-4 p-4 pr-2"
               >
                 <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-accent-foreground">
                   <Icon className="size-5" />
@@ -135,6 +140,7 @@ export default async function CuentasPage() {
 
                 <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
               </Link>
+              <AccountDialog account={account} compact />
             </li>
           );
         })}
@@ -145,20 +151,26 @@ export default async function CuentasPage() {
           <h2 className="mb-1 text-sm font-semibold">Archivadas</h2>
           <p className="mb-3 text-xs text-muted-foreground">
             Ya no aparecen al registrar movimientos, pero conservan su historial para
-            que el análisis de meses pasados siga cuadrando.
+            que el análisis de meses pasados siga cuadrando. Ábrelas para editarlas o
+            restaurarlas.
           </p>
           <ul className="space-y-2">
             {archived.map((account) => (
-              <li
-                key={account.id}
-                className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-border px-4 py-3"
-              >
-                <span className="truncate text-sm text-muted-foreground">
-                  {account.name}
-                </span>
-                <span className="tabular shrink-0 text-sm text-muted-foreground">
-                  {money(account.balance)}
-                </span>
+              <li key={account.id}>
+                <Link
+                  href={`/cuentas/${account.id}`}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-border px-4 py-3 transition-colors hover:border-primary/40"
+                >
+                  <span className="truncate text-sm text-muted-foreground">
+                    {account.name}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-2">
+                    <span className="tabular text-sm text-muted-foreground">
+                      {money(account.balance)}
+                    </span>
+                    <ArrowRight className="size-4 text-muted-foreground" />
+                  </span>
+                </Link>
               </li>
             ))}
           </ul>

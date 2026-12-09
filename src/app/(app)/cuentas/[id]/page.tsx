@@ -59,12 +59,21 @@ export default async function CuentaPage(props: PageProps<"/cuentas/[id]">) {
         title={account.name}
         description={account.institution ?? ACCOUNT_TYPES[account.type].longLabel}
         action={
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
             <AccountDialog account={account} />
             <AccountActions account={account} />
           </div>
         }
       />
+
+      {account.archived && (
+        <Alert className="mb-4">
+          <AlertDescription className="text-sm">
+            Esta cuenta está archivada: no aparece al registrar movimientos. Puedes
+            restaurarla desde el menú <span className="font-medium">⋯</span>.
+          </AlertDescription>
+        </Alert>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-3">
         <StatCard tone="primary" label="Saldo actual" value={money(account.balance)} />

@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Plus } from "lucide-react";
+import { Pencil, Plus } from "lucide-react";
 import type { Account, AccountType, Compounding } from "@/db/schema";
 import { saveAccount } from "@/actions/accounts";
+import { parseMoney, type Cents } from "@/lib/money";
 import { COMPOUNDING_LABELS } from "@/lib/interest";
 import { todayIso } from "@/lib/periods";
 import {
@@ -39,38 +40,101 @@ const TYPE_OPTIONS = ACCOUNT_TYPE_ORDER.map((value) => ({
   hint: ACCOUNT_TYPES[value].hint,
 }));
 
+type EditableAccount = Account & {
+  /** Saldo calculado hoy. Si viene, el formulario edita el saldo ACTUAL. */
+  balance?: Cents;
+};
+
+type FormState = {
+  name: string;
+  type: AccountType;
+  institution: string;
+  balance: string;
+  interestEnabled: boolean;
+  rate: string;
+  compounding: Compounding;
+  startDate: string;
+};
+
+const centsToInput = (cents: Cents) => (cents / 100).toFixed(2);
+
+/** 0.085 → "8.5", sin el ruido de coma flotante de 0.07 * 100. */
+const rateToInput = (rate: string | null) =>
+  rate ? String(Number((Number(rate) * 100).toFixed(4))) : "";
+
+function initialState(account?: EditableAccount): FormState {
+  return {
+    name: account?.name ?? "",
+    type: account?.type ?? "bank",
+    institution: account?.institution ?? "",
+    balance: account ? centsToInput(account.balance ?? account.initialBalance) : "",
+    interestEnabled: account?.interestEnabled ?? false,
+    rate: rateToInput(account?.interestAnnualRate ?? null),
+    compounding: account?.interestCompounding ?? "monthly",
+    startDate: account?.interestStartDate ?? todayIso(),
+  };
+}
+
+/**
+ * Alta y edición de cuentas.
+ *
+ * Al editar se muestra el saldo ACTUAL, que es el que la persona conoce (el
+ * del banco). Como el saldo nunca se guarda materializado, al guardar se
+ * traduce a un nuevo saldo inicial: `inicial = actual − movimiento neto`.
+ * Si no se toca el campo, el saldo inicial queda exactamente igual.
+ */
 export function AccountDialog({
   account,
-  trigger,
+  compact = false,
 }: {
-  account?: Account;
-  trigger?: React.ReactNode;
+  account?: EditableAccount;
+  /** Solo el ícono del lápiz, para filas de lista. */
+  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const [errors, setErrors] = useState<Record<string, string[]>>({});
+  const [form, setForm] = useState<FormState>(() => initialState(account));
 
-  const [name, setName] = useState(account?.name ?? "");
-  const [type, setType] = useState<AccountType>(account?.type ?? "bank");
-  const [institution, setInstitution] = useState(account?.institution ?? "");
-  const [initialBalance, setInitialBalance] = useState(
-    account ? (account.initialBalance / 100).toFixed(2) : "",
-  );
-  const [interestEnabled, setInterestEnabled] = useState(account?.interestEnabled ?? false);
-  const [rate, setRate] = useState(
-    account?.interestAnnualRate ? String(Number(account.interestAnnualRate) * 100) : "",
-  );
-  const [compounding, setCompounding] = useState<Compounding>(
-    account?.interestCompounding ?? "monthly",
-  );
-  const [startDate, setStartDate] = useState(account?.interestStartDate ?? todayIso());
+  const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
+    setForm((f) => ({ ...f, [key]: value }));
+
+  const { name, type, institution, balance, interestEnabled, rate, compounding, startDate } =
+    form;
+
+  const isEdit = Boolean(account);
+  // Movimiento neto desde que empezaste a usar la app: lo que separa el saldo
+  // actual del inicial. Sin saldo calculado, se edita el inicial directamente.
+  const netMovement =
+    account && account.balance !== undefined ? account.balance - account.initialBalance : null;
+  const editsCurrentBalance = netMovement !== null;
 
   const canEarnInterest = supportsInterest(type);
   const withInterest = canEarnInterest && interestEnabled;
 
+  function handleOpenChange(next: boolean) {
+    // Al abrir, partir de los datos más recientes de la cuenta (pudo cambiar
+    // desde la última vez) y sin errores viejos.
+    if (next) {
+      setForm(initialState(account));
+      setErrors({});
+    }
+    setOpen(next);
+  }
+
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     setErrors({});
+
+    let initialBalance: string = balance || "0";
+    if (netMovement !== null) {
+      const current = parseMoney(initialBalance);
+      if (current === null) {
+        setErrors({ initialBalance: ["Escribe un saldo válido"] });
+        return;
+      }
+      initialBalance = centsToInput(current - netMovement);
+    }
 
     startTransition(async () => {
       const result = await saveAccount({
@@ -78,7 +142,7 @@ export function AccountDialog({
         name,
         type,
         institution,
-        initialBalance: initialBalance || "0",
+        initialBalance,
         interestEnabled: withInterest,
         interestAnnualRate: withInterest ? rate : undefined,
         interestCompounding: withInterest ? compounding : undefined,
@@ -91,7 +155,7 @@ export function AccountDialog({
         return;
       }
 
-      toast.success(account ? "Cuenta actualizada" : "Cuenta creada");
+      toast.success(isEdit ? "Cuenta actualizada" : "Cuenta creada");
       setOpen(false);
     });
   }
@@ -99,22 +163,33 @@ export function AccountDialog({
   const fieldError = (key: string) => errors[key]?.[0];
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={trigger ? undefined : <Button size="sm" />}>
-        {trigger ?? (
-          <>
-            <Plus className="size-4" />
-            Nueva cuenta
-          </>
-        )}
-      </DialogTrigger>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      {isEdit ? (
+        compact ? (
+          <DialogTrigger
+            render={<Button size="icon" variant="ghost" aria-label={`Editar ${account!.name}`} />}
+          >
+            <Pencil className="size-4" />
+          </DialogTrigger>
+        ) : (
+          <DialogTrigger render={<Button size="sm" variant="outline" />}>
+            <Pencil className="size-4" />
+            Editar
+          </DialogTrigger>
+        )
+      ) : (
+        <DialogTrigger render={<Button size="sm" />}>
+          <Plus className="size-4" />
+          Nueva cuenta
+        </DialogTrigger>
+      )}
 
       <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{account ? "Editar cuenta" : "Nueva cuenta"}</DialogTitle>
+          <DialogTitle>{isEdit ? "Editar cuenta" : "Nueva cuenta"}</DialogTitle>
           <DialogDescription>
-            {account
-              ? "Los movimientos ya registrados no cambian."
+            {isEdit
+              ? "Cambia el nombre, el tipo, el saldo o los intereses. Los movimientos ya registrados no cambian."
               : "Pon el saldo que tiene hoy y la app calcula el resto desde tus movimientos."}
           </DialogDescription>
         </DialogHeader>
@@ -125,7 +200,7 @@ export function AccountDialog({
             <Input
               autoFocus
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => set("name", e.target.value)}
               placeholder="Banco principal"
             />
             {fieldError("name") && (
@@ -138,7 +213,7 @@ export function AccountDialog({
             <Select
               items={Object.fromEntries(TYPE_OPTIONS.map((o) => [o.value, o.label]))}
               value={type}
-              onValueChange={(v) => setType((v as AccountType) ?? "bank")}
+              onValueChange={(v) => set("type", (v as AccountType) ?? "bank")}
             >
               <SelectTrigger className="w-full">
                 <SelectValue />
@@ -158,16 +233,26 @@ export function AccountDialog({
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">Saldo actual</Label>
+              <Label className="text-xs text-muted-foreground">
+                {isEdit && !editsCurrentBalance ? "Saldo inicial" : "Saldo actual"}
+              </Label>
               <Input
                 inputMode="decimal"
-                value={initialBalance}
-                onChange={(e) => setInitialBalance(e.target.value)}
+                value={balance}
+                onChange={(e) => set("balance", e.target.value)}
                 placeholder="0.00"
                 className="tabular"
               />
-              {fieldError("initialBalance") && (
+              {fieldError("initialBalance") ? (
                 <p className="text-xs text-destructive">{fieldError("initialBalance")}</p>
+              ) : (
+                isEdit && (
+                  <p className="text-xs text-muted-foreground">
+                    {editsCurrentBalance
+                      ? "Ajústalo si no cuadra con tu banco. Tus movimientos no cambian."
+                      : "Con el que empezaste a usar la app."}
+                  </p>
+                )
               )}
             </div>
 
@@ -175,7 +260,7 @@ export function AccountDialog({
               <Label className="text-xs text-muted-foreground">Banco (opcional)</Label>
               <Input
                 value={institution}
-                onChange={(e) => setInstitution(e.target.value)}
+                onChange={(e) => set("institution", e.target.value)}
                 placeholder="BBVA, Nu…"
               />
             </div>
@@ -192,7 +277,7 @@ export function AccountDialog({
                       : "Actívalo cuando pases el ahorro a una cuenta que sí pague."}
                   </span>
                 </span>
-                <Switch checked={interestEnabled} onCheckedChange={setInterestEnabled} />
+                <Switch checked={interestEnabled} onCheckedChange={(v) => set("interestEnabled", v)} />
               </label>
 
               {interestEnabled && (
@@ -205,7 +290,7 @@ export function AccountDialog({
                       <Input
                         inputMode="decimal"
                         value={rate}
-                        onChange={(e) => setRate(e.target.value)}
+                        onChange={(e) => set("rate", e.target.value)}
                         placeholder="8.5"
                         className="tabular"
                       />
@@ -223,7 +308,7 @@ export function AccountDialog({
                       <Select
                         items={COMPOUNDING_LABELS}
                         value={compounding}
-                        onValueChange={(v) => setCompounding((v as Compounding) ?? "monthly")}
+                        onValueChange={(v) => set("compounding", (v as Compounding) ?? "monthly")}
                       >
                         <SelectTrigger className="w-full">
                           <SelectValue />
@@ -250,7 +335,7 @@ export function AccountDialog({
                     <Input
                       type="date"
                       value={startDate}
-                      onChange={(e) => setStartDate(e.target.value)}
+                      onChange={(e) => set("startDate", e.target.value)}
                     />
                   </div>
 
@@ -267,7 +352,7 @@ export function AccountDialog({
           )}
 
           <Button type="submit" className="w-full" disabled={pending}>
-            {pending ? "Guardando…" : account ? "Guardar cambios" : "Crear cuenta"}
+            {pending ? "Guardando…" : isEdit ? "Guardar cambios" : "Crear cuenta"}
           </Button>
         </form>
       </DialogContent>
