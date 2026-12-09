@@ -102,6 +102,18 @@ export function resolveRange(preset: RangePreset, reference = new Date()): DateR
 }
 
 /**
+ * Los últimos `months` meses COMPLETOS, sin el mes en curso. Sirve para
+ * promedios: el mes actual a medias haría parecer que gastas menos.
+ */
+export function lastCompleteMonths(months: number, reference = new Date()): DateRange {
+  const lastMonth = subMonths(reference, 1);
+  return {
+    from: toIso(startOfMonth(subMonths(reference, months))),
+    to: toIso(endOfMonth(lastMonth)),
+  };
+}
+
+/**
  * El rango inmediatamente anterior, de la misma longitud, para comparar
  * "este periodo vs. el anterior". Se mide en días para que meses de distinta
  * duración no produzcan comparaciones desalineadas.

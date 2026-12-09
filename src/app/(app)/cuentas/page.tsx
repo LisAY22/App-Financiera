@@ -1,80 +1,99 @@
 import Link from "next/link";
-import { ArrowRight, Banknote, PiggyBank, Wallet } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { requireUserId } from "@/auth";
 import { getAccountsWithBalances, getNetWorth } from "@/lib/queries/balances";
+import { getAverageMonthlyExpense } from "@/lib/queries/analytics";
 import { getSettings } from "@/lib/queries/lookups";
 import { formatMoney } from "@/lib/money";
 import { formatRate, parseRate } from "@/lib/interest";
-import type { AccountType } from "@/db/schema";
+import { lastCompleteMonths } from "@/lib/periods";
 import { PageHeader, StatCard } from "@/components/shell";
 import { AccountDialog } from "@/components/accounts/account-dialog";
+import { ACCOUNT_TYPES, ACCOUNT_TYPE_ORDER } from "@/components/accounts/account-meta";
+import { EmergencyCoverage } from "@/components/accounts/emergency-coverage";
 
 export const metadata = { title: "Cuentas" };
-
-const ACCOUNT_ICON: Record<AccountType, typeof Wallet> = {
-  bank: Banknote,
-  cash: Wallet,
-  savings: PiggyBank,
-};
-
-const ACCOUNT_LABEL: Record<AccountType, string> = {
-  bank: "Banco",
-  cash: "Efectivo",
-  savings: "Ahorro",
-};
 
 export default async function CuentasPage() {
   const userId = await requireUserId();
 
-  const [accounts, netWorth, settings] = await Promise.all([
+  const [accounts, netWorth, settings, avgMonthlyExpense] = await Promise.all([
     getAccountsWithBalances(userId, { includeArchived: true }),
     getNetWorth(userId),
     getSettings(userId),
+    getAverageMonthlyExpense(userId, lastCompleteMonths(3)),
   ]);
 
   const money = (cents: number) => formatMoney(cents, settings);
-  const active = accounts.filter((a) => !a.archived);
+  // Agrupadas por tipo: lo disponible arriba, lo reservado abajo.
+  const active = accounts
+    .filter((a) => !a.archived)
+    .sort((a, b) => ACCOUNT_TYPE_ORDER.indexOf(a.type) - ACCOUNT_TYPE_ORDER.indexOf(b.type));
   const archived = accounts.filter((a) => a.archived);
 
   return (
     <>
       <PageHeader
         title="Cuentas"
-        description="Tus bancos, el efectivo y el ahorro. El saldo se calcula solo a partir de tus movimientos."
+        description="Tus bancos, el efectivo, el ahorro y el fondo de emergencia. El saldo se calcula solo a partir de tus movimientos."
         action={<AccountDialog />}
       />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         <StatCard
           tone="primary"
-          label="Disponible ahora"
+          label="Disponible (líquido)"
           value={money(netWorth.liquid)}
-          hint="Banco y efectivo, sin el ahorro"
+          hint="Banco y efectivo: lo que puedes gastar hoy"
+        />
+        <StatCard
+          label="Activos totales"
+          value={money(netWorth.assets)}
+          hint="Todas tus cuentas, incluido ahorro y emergencia"
+        />
+        <StatCard
+          className="max-lg:col-span-2"
+          label="Patrimonio neto"
+          value={money(netWorth.net)}
+          hint={
+            [
+              `${money(netWorth.assets)} en cuentas`,
+              netWorth.receivable > 0 ? `+ ${money(netWorth.receivable)} que te deben` : null,
+              netWorth.debt > 0 ? `− ${money(netWorth.debt)} que debes` : null,
+            ]
+              .filter(Boolean)
+              .join(" ")
+          }
         />
         <StatCard
           label="En ahorro"
           value={money(netWorth.savings)}
-          hint={netWorth.savings === 0 ? "Sin cuentas de ahorro" : "Suma al patrimonio, no al disponible"}
+          hint={netWorth.savings === 0 ? "Sin cuentas de ahorro" : "Suma a los activos, no al disponible"}
+        />
+        <StatCard
+          label="Fondo de emergencia"
+          value={money(netWorth.emergency)}
+          hint={
+            netWorth.emergency === 0 ? (
+              "Sin fondo de emergencia"
+            ) : (
+              <EmergencyCoverage
+                emergency={netWorth.emergency}
+                avgMonthlyExpense={avgMonthlyExpense}
+              />
+            )
+          }
         />
         <StatCard
           label="Lo que debes"
           value={money(netWorth.debt)}
           hint={netWorth.debt === 0 ? "Sin deudas abiertas" : "No sale de ninguna cuenta hasta que pagues"}
         />
-        <StatCard
-          label="Patrimonio neto"
-          value={money(netWorth.net)}
-          hint={
-            netWorth.receivable > 0
-              ? `${money(netWorth.assets)} en cuentas + ${money(netWorth.receivable)} que te deben`
-              : `${money(netWorth.assets)} en cuentas`
-          }
-        />
       </div>
 
       <ul className="mt-6 space-y-3">
         {active.map((account) => {
-          const Icon = ACCOUNT_ICON[account.type];
+          const { icon: Icon, label } = ACCOUNT_TYPES[account.type];
           const rate = parseRate(account.interestAnnualRate);
 
           return (
@@ -90,7 +109,7 @@ export default async function CuentasPage() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium">{account.name}</p>
                   <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-                    <span>{ACCOUNT_LABEL[account.type]}</span>
+                    <span>{label}</span>
                     {account.institution && (
                       <>
                         <span aria-hidden>·</span>

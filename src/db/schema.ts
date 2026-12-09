@@ -77,12 +77,24 @@ export const authVerificationTokens = pgTable(
  * Enums de dominio
  * ------------------------------------------------------------------ */
 
-export const accountTypeEnum = pgEnum("account_type", ["bank", "cash", "savings"]);
+/**
+ * `emergency` es un fondo de emergencia: dinero tuyo que NO cuenta como
+ * disponible (solo se toca en emergencias, y sacarlo puede costar intereses),
+ * pero sí suma a los activos totales y al patrimonio.
+ */
+export const accountTypeEnum = pgEnum("account_type", [
+  "bank",
+  "cash",
+  "savings",
+  "emergency",
+]);
+/** `simple` = no capitaliza: el interés se calcula siempre sobre el capital. */
 export const compoundingEnum = pgEnum("compounding", [
   "daily",
   "monthly",
   "quarterly",
   "annual",
+  "simple",
 ]);
 export const categoryKindEnum = pgEnum("category_kind", ["income", "expense"]);
 
@@ -143,7 +155,7 @@ export const accounts = pgTable(
     /** Saldo con el que arrancaste a usar la app, en centavos. */
     initialBalance: bigint("initial_balance", { mode: "number" }).notNull().default(0),
 
-    // Solo relevante para type = 'savings'
+    // Solo relevante para type = 'savings' | 'emergency'
     interestEnabled: boolean("interest_enabled").notNull().default(false),
     /** Tasa anual nominal como fracción: 0.0850 = 8.5 % */
     interestAnnualRate: numeric("interest_annual_rate", { precision: 7, scale: 4 }),

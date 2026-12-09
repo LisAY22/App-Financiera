@@ -323,6 +323,25 @@ export async function getKpis(
   };
 }
 
+/**
+ * Gasto mensual promedio de los últimos meses completos (neto de cuotas y sin
+ * doble conteo de deudas, por las mismas reglas de `flows`).
+ *
+ * Solo promedia meses con gasto: si empezaste a usar la app hace poco, los
+ * meses vacíos no deben hundir el promedio. Devuelve `null` si aún no hay
+ * ningún mes completo con gastos.
+ */
+export async function getAverageMonthlyExpense(
+  userId: string,
+  range: DateRange,
+): Promise<Cents | null> {
+  const series = await getIncomeExpenseSeries(userId, range, "month");
+  const withExpense = series.filter((p) => p.expense > 0);
+  if (withExpense.length === 0) return null;
+  const total = withExpense.reduce((sum, p) => sum + p.expense, 0);
+  return Math.round(total / withExpense.length);
+}
+
 /* ==================================================================== *
  * 5. Evolución del patrimonio
  * ==================================================================== */
