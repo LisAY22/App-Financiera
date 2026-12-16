@@ -8,6 +8,7 @@ export const COMPOUNDING_LABELS: Record<Compounding, string> = {
   monthly: "Mensual",
   annual: "Anual",
   quarterly: "Trimestral",
+  semiannual: "Semestral",
   daily: "Diaria",
   simple: "No capitaliza (interés simple)",
 };
@@ -28,6 +29,8 @@ export function periodsPerYear(compounding: Compounding): number {
       return 12;
     case "quarterly":
       return 4;
+    case "semiannual":
+      return 2;
     case "annual":
       return 1;
     case "simple":

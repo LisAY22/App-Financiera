@@ -42,6 +42,7 @@ describe("periodsPerYear", () => {
     expect(periodsPerYear("daily")).toBe(365);
     expect(periodsPerYear("monthly")).toBe(12);
     expect(periodsPerYear("quarterly")).toBe(4);
+    expect(periodsPerYear("semiannual")).toBe(2);
     expect(periodsPerYear("annual")).toBe(1);
   });
 });
