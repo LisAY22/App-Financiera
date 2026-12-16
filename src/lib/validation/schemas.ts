@@ -29,7 +29,14 @@ export const isoDateSchema = z
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha inválida (usa AAAA-MM-DD)");
 
 export const accountTypeSchema = z.enum(["bank", "cash", "savings", "emergency"]);
-export const compoundingSchema = z.enum(["daily", "monthly", "quarterly", "annual", "simple"]);
+export const compoundingSchema = z.enum([
+  "daily",
+  "monthly",
+  "quarterly",
+  "semiannual",
+  "annual",
+  "simple",
+]);
 export const categoryKindSchema = z.enum(["income", "expense"]);
 export const debtOriginSchema = z.enum([
   "purchase_untracked",
@@ -87,6 +94,13 @@ export const accountSchema = z
         code: "custom",
         path: ["interestAnnualRate"],
         message: "Escribe la tasa anual",
+      });
+    } else if (data.interestAnnualRate > 1) {
+      // La base tiene un CHECK de 0 a 100 %: mejor avisarlo aquí que fallar al guardar.
+      ctx.addIssue({
+        code: "custom",
+        path: ["interestAnnualRate"],
+        message: "La tasa anual no puede pasar de 100 %",
       });
     }
     if (!data.interestCompounding) {

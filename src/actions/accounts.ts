@@ -6,6 +6,7 @@ import { db } from "@/db";
 import { accounts, transactions, transactionSplits } from "@/db/schema";
 import { requireUserId } from "@/auth";
 import { ensureCategory, INTEREST_CATEGORY } from "@/db/seed-defaults";
+import { ensureEnumValues, isMissingEnumValue } from "@/db/ensure-enums";
 import { accountSchema, recordInterestSchema } from "@/lib/validation/schemas";
 import { fail, fromZod, newId, nullIfEmpty, ok, type ActionResult } from "./_shared";
 
@@ -17,12 +18,12 @@ export async function saveAccount(input: unknown): Promise<ActionResult<{ id: st
   const data = parsed.data;
 
   const values = {
-    userId,
     name: data.name,
     type: data.type,
     institution: nullIfEmpty(data.institution),
     initialBalance: data.initialBalance,
-    color: data.color ?? null,
+    // El formulario no edita el color: si no viene, se conserva el que había.
+    ...(data.color !== undefined ? { color: data.color } : {}),
     interestEnabled: data.interestEnabled,
     // Los campos de interés se limpian cuando el switch está apagado, para que
     // una tasa vieja no reaparezca si alguien lo vuelve a encender.
@@ -31,19 +32,47 @@ export async function saveAccount(input: unknown): Promise<ActionResult<{ id: st
     interestStartDate: data.interestEnabled ? (data.interestStartDate ?? null) : null,
   };
 
-  if (data.id) {
-    const updated = await db
-      .update(accounts)
-      .set(values)
-      .where(and(eq(accounts.id, data.id), eq(accounts.userId, userId)))
-      .returning({ id: accounts.id });
-    if (updated.length === 0) return fail("Esa cuenta no existe o no es tuya");
-    revalidatePath("/", "layout");
-    return ok({ id: data.id });
+  const accountId = data.id;
+  const id = accountId ?? newId();
+
+  /** Devuelve cuántas filas tocó: 0 al editar significa que no es tuya. */
+  const write = async (): Promise<number> => {
+    if (accountId) {
+      const updated = await db
+        .update(accounts)
+        .set(values)
+        .where(and(eq(accounts.id, accountId), eq(accounts.userId, userId)))
+        .returning({ id: accounts.id });
+      return updated.length;
+    }
+    await db.insert(accounts).values({ ...values, userId, id });
+    return 1;
+  };
+
+  // Un error de base de datos que se escapa de una Server Action tumba la
+  // página entera («This page couldn't load»). Aquí se atrapa siempre y se
+  // devuelve como mensaje del formulario.
+  let written = 0;
+  try {
+    try {
+      written = await write();
+    } catch (error) {
+      // Base sin la migración de los tipos nuevos (fondo de emergencia,
+      // interés simple, capitalización semestral): se agregan y se reintenta.
+      if (!isMissingEnumValue(error)) throw error;
+      await ensureEnumValues();
+      written = await write();
+    }
+  } catch (error) {
+    console.error("saveAccount", error);
+    return fail(
+      isMissingEnumValue(error)
+        ? "La base de datos no está actualizada. Aplica las migraciones (npm run db:push) e intenta de nuevo."
+        : "No se pudo guardar la cuenta. Intenta de nuevo.",
+    );
   }
 
-  const id = newId();
-  await db.insert(accounts).values({ ...values, id });
+  if (written === 0) return fail("Esa cuenta no existe o no es tuya");
   revalidatePath("/", "layout");
   return ok({ id });
 }

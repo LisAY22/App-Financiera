@@ -15,6 +15,13 @@
       "when": 1796832000000,
       "tag": "0001_emergency_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797379200000,
+      "tag": "0002_semiannual_compounding",
+      "breakpoints": true
     }
   ]
 }

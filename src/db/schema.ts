@@ -93,6 +93,7 @@ export const compoundingEnum = pgEnum("compounding", [
   "daily",
   "monthly",
   "quarterly",
+  "semiannual",
   "annual",
   "simple",
 ]);

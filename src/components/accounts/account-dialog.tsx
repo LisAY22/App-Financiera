@@ -137,17 +137,25 @@ export function AccountDialog({
     }
 
     startTransition(async () => {
-      const result = await saveAccount({
-        id: account?.id,
-        name,
-        type,
-        institution,
-        initialBalance,
-        interestEnabled: withInterest,
-        interestAnnualRate: withInterest ? rate : undefined,
-        interestCompounding: withInterest ? compounding : undefined,
-        interestStartDate: withInterest ? startDate : undefined,
-      });
+      // Si la acción lanza (sin red, el servidor cayó), el error subiría hasta
+      // la página y la dejaría en blanco: se muestra como aviso y ya.
+      let result: Awaited<ReturnType<typeof saveAccount>>;
+      try {
+        result = await saveAccount({
+          id: account?.id,
+          name,
+          type,
+          institution,
+          initialBalance,
+          interestEnabled: withInterest,
+          interestAnnualRate: withInterest ? rate : undefined,
+          interestCompounding: withInterest ? compounding : undefined,
+          interestStartDate: withInterest ? startDate : undefined,
+        });
+      } catch {
+        toast.error("No se pudo guardar la cuenta. Revisa tu conexión e intenta de nuevo.");
+        return;
+      }
 
       if (!result.ok) {
         setErrors(result.fieldErrors ?? {});
@@ -337,6 +345,11 @@ export function AccountDialog({
                       value={startDate}
                       onChange={(e) => set("startDate", e.target.value)}
                     />
+                    {fieldError("interestStartDate") && (
+                      <p className="text-xs text-destructive">
+                        {fieldError("interestStartDate")}
+                      </p>
+                    )}
                   </div>
 
                   <Alert>
