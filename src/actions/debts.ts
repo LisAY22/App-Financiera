@@ -1,23 +1,28 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { debts, people, transactions } from "@/db/schema";
+import { debts, transactions } from "@/db/schema";
 import { requireUserId } from "@/auth";
 import { DEBT_PAYMENT_CATEGORY, ensureCategory } from "@/db/seed-defaults";
+import { ensurePerson } from "@/db/ensure-people";
 import { findPossibleOriginExpense } from "@/lib/queries/debts";
+import { findOwnershipProblem } from "@/lib/queries/ownership";
 import { countsAsExpenseFor } from "@/lib/debt-rules";
 import { debtPaymentSchema, debtSchema } from "@/lib/validation/schemas";
 import {
   asBatch,
   fail,
+  failFromDb,
   fromZod,
   newId,
   nullIfEmpty,
   ok,
+  revalidateAll,
   type ActionResult,
 } from "./_shared";
+
+const NOT_YOURS = "Esa deuda no existe o no es tuya";
 
 /** Expone el detector de duplicados al formulario, en vivo mientras escribes. */
 export async function checkForDuplicateExpense(amountCents: number) {
@@ -41,27 +46,17 @@ export async function saveDebt(input: unknown): Promise<ActionResult<{ id: strin
   */
   const countsAsExpense = countsAsExpenseFor(data.origin);
 
+  const problem = await findOwnershipProblem(userId, {
+    people: [data.creditorPersonId],
+    expenses: [data.originTransactionId],
+    accounts: [data.origin === "cash_loan" ? data.disbursementAccountId : null],
+  });
+  if (problem) return fail(problem);
+
   // Vincula al acreedor con la lista de personas para poder agrupar deudas y
   // cuotas por la misma persona.
-  let creditorPersonId = data.creditorPersonId ?? null;
-  if (!creditorPersonId && data.creditorName) {
-    const [existing] = await db
-      .select({ id: people.id })
-      .from(people)
-      .where(and(eq(people.userId, userId), eq(people.name, data.creditorName)))
-      .limit(1);
-
-    if (existing) {
-      creditorPersonId = existing.id;
-    } else {
-      const id = newId();
-      await db
-        .insert(people)
-        .values({ id, userId, name: data.creditorName })
-        .onConflictDoNothing();
-      creditorPersonId = id;
-    }
-  }
+  const creditorPersonId =
+    data.creditorPersonId ?? (await ensurePerson(userId, data.creditorName));
 
   const values = {
     userId,
@@ -83,8 +78,8 @@ export async function saveDebt(input: unknown): Promise<ActionResult<{ id: strin
       .set(values)
       .where(and(eq(debts.id, data.id), eq(debts.userId, userId)))
       .returning({ id: debts.id });
-    if (updated.length === 0) return fail("Esa deuda no existe o no es tuya");
-    revalidatePath("/", "layout");
+    if (updated.length === 0) return fail(NOT_YOURS);
+    revalidateAll();
     return ok({ id: data.id });
   }
 
@@ -110,14 +105,23 @@ export async function saveDebt(input: unknown): Promise<ActionResult<{ id: strin
         }
       : null;
 
-  await db.batch(
-    asBatch([
-      db.insert(debts).values({ ...values, id }),
-      ...(disbursement ? [db.insert(transactions).values(disbursement)] : []),
-    ]),
-  );
+  try {
+    await db.batch(
+      asBatch([
+        db.insert(debts).values({ ...values, id }),
+        ...(disbursement ? [db.insert(transactions).values(disbursement)] : []),
+      ]),
+    );
+  } catch (error) {
+    return failFromDb(
+      "saveDebt",
+      error,
+      { debts_amount_positive: "El monto debe ser mayor que cero." },
+      "No se pudo guardar la deuda. Intenta de nuevo.",
+    );
+  }
 
-  revalidatePath("/", "layout");
+  revalidateAll();
   return ok({ id });
 }
 
@@ -129,8 +133,8 @@ export async function deleteDebt(id: string): Promise<ActionResult> {
     .delete(debts)
     .where(and(eq(debts.id, id), eq(debts.userId, userId)))
     .returning({ id: debts.id });
-  if (deleted.length === 0) return fail("Esa deuda no existe o no es tuya");
-  revalidatePath("/", "layout");
+  if (deleted.length === 0) return fail(NOT_YOURS);
+  revalidateAll();
   return ok();
 }
 
@@ -157,7 +161,10 @@ export async function payDebt(input: unknown): Promise<ActionResult> {
     .from(debts)
     .where(and(eq(debts.id, data.debtId), eq(debts.userId, userId)))
     .limit(1);
-  if (!debt) return fail("Esa deuda no existe o no es tuya");
+  if (!debt) return fail(NOT_YOURS);
+
+  const problem = await findOwnershipProblem(userId, { accounts: [data.fromAccountId] });
+  if (problem) return fail(problem);
 
   const categoryId = await ensureCategory(userId, DEBT_PAYMENT_CATEGORY, "expense");
 
@@ -174,7 +181,7 @@ export async function payDebt(input: unknown): Promise<ActionResult> {
     debtId: debt.id,
   });
 
-  revalidatePath("/", "layout");
+  revalidateAll();
   return ok();
 }
 
@@ -191,6 +198,12 @@ export async function linkOriginExpense(
 ): Promise<ActionResult> {
   const userId = await requireUserId();
 
+  // El gasto tiene que ser un egreso tuyo: vincular un ingreso, o el gasto de
+  // otra persona, apagaría el conteo de los pagos sin que el dinero se hubiera
+  // contado nunca.
+  const problem = await findOwnershipProblem(userId, { expenses: [transactionId] });
+  if (problem) return fail(problem);
+
   const updated = await db
     .update(debts)
     .set({
@@ -201,8 +214,8 @@ export async function linkOriginExpense(
     .where(and(eq(debts.id, debtId), eq(debts.userId, userId)))
     .returning({ id: debts.id });
 
-  if (updated.length === 0) return fail("Esa deuda no existe o no es tuya");
+  if (updated.length === 0) return fail(NOT_YOURS);
 
-  revalidatePath("/", "layout");
+  revalidateAll();
   return ok();
 }

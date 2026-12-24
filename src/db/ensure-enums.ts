@@ -40,3 +40,20 @@ export function isMissingEnumValue(error: unknown): boolean {
   }
   return false;
 }
+
+/**
+ * Ejecuta `write` y, si la base rechaza un valor de enum que todavía no tiene,
+ * agrega los valores tardíos y reintenta una sola vez.
+ *
+ * Cualquier otro error —o un segundo fallo tras la reparación— se propaga tal
+ * cual para que la acción lo traduzca a un mensaje.
+ */
+export async function withEnumRepair<T>(write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (error) {
+    if (!isMissingEnumValue(error)) throw error;
+    await ensureEnumValues();
+    return write();
+  }
+}

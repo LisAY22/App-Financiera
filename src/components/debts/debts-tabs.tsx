@@ -270,7 +270,11 @@ function UnsettleButton({ splitId }: { splitId: string }) {
       disabled={pending}
       onClick={() =>
         startTransition(async () => {
-          await unsettleSplit(splitId);
+          const result = await unsettleSplit(splitId);
+          if (!result.ok) {
+            toast.error(result.error);
+            return;
+          }
           toast.success("Cuota marcada como pendiente");
         })
       }
