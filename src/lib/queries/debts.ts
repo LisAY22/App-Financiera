@@ -7,12 +7,13 @@ import type { Cents } from "@/lib/money";
 import {
   enumerateBuckets,
   fromIso,
+  toIso,
   todayIso,
   type DateRange,
   type Granularity,
   type IsoDate,
 } from "@/lib/periods";
-import { differenceInCalendarDays } from "date-fns";
+import { addMonths, differenceInCalendarDays, subDays, subMonths } from "date-fns";
 
 /* ==================================================================== *
  * Estado de las deudas
@@ -104,8 +105,14 @@ export type DuplicateCandidate = {
 export async function findPossibleOriginExpense(
   userId: string,
   amount: Cents,
-  { tolerancePct = 5, windowDays = 60 } = {},
+  {
+    tolerancePct = 5,
+    windowDays = 60,
+    today = todayIso(),
+  }: { tolerancePct?: number; windowDays?: number; today?: IsoDate } = {},
 ): Promise<DuplicateCandidate[]> {
+  // `today` viene del servidor de la app, no de `CURRENT_DATE`: así la
+  // ventana no depende de la zona horaria de la base y los tests no caducan.
   const low = Math.round(amount * (1 - tolerancePct / 100));
   const high = Math.round(amount * (1 + tolerancePct / 100));
 
@@ -122,7 +129,7 @@ export async function findPossibleOriginExpense(
     WHERE t.user_id = ${userId}
       AND t.type = 'expense'
       AND t.amount BETWEEN ${low} AND ${high}
-      AND t.date >= CURRENT_DATE - ${sql.raw(String(windowDays))} * INTERVAL '1 day'
+      AND t.date >= ${toIso(subDays(fromIso(today), windowDays))}
       AND NOT EXISTS (
         SELECT 1 FROM ${debts} d WHERE d.origin_transaction_id = t.id
       )
@@ -250,7 +257,10 @@ export type PayoffProjection = {
  * Promedia solo los meses en que sí pagaste algo: incluir los meses sin pagos
  * daría una proyección artificialmente pesimista para quien paga en bloques.
  */
-export async function getPayoffProjection(userId: string): Promise<PayoffProjection> {
+export async function getPayoffProjection(
+  userId: string,
+  today: IsoDate = todayIso(),
+): Promise<PayoffProjection> {
   const debtsList = await getDebts(userId);
   const totalRemaining = debtsList
     .filter((d) => !d.settled)
@@ -260,7 +270,7 @@ export async function getPayoffProjection(userId: string): Promise<PayoffProject
     SELECT date_trunc('month', t.date)::date AS bucket, SUM(t.amount) AS paid
     FROM ${transactions} t
     WHERE t.user_id = ${userId} AND t.type = 'debt_payment'
-      AND t.date >= CURRENT_DATE - INTERVAL '6 months'
+      AND t.date >= ${toIso(subMonths(fromIso(today), 6))}
     GROUP BY 1
     ORDER BY 1
   `);
@@ -284,14 +294,15 @@ export async function getPayoffProjection(userId: string): Promise<PayoffProject
   }
 
   const months = Math.ceil(totalRemaining / avg);
-  const target = new Date();
-  target.setMonth(target.getMonth() + months);
 
   return {
     totalRemaining,
     avgMonthlyPayment: avg,
     monthsToFree: months,
-    estimatedDate: target.toISOString().slice(0, 10),
+    // `addMonths` respeta el fin de mes (31 ene + 1 = 28/29 feb) y `toIso`
+    // formatea en hora local; `setMonth` + `toISOString()` podían saltar un mes
+    // o un día según la zona horaria.
+    estimatedDate: toIso(addMonths(fromIso(today), months)),
   };
 }
 
