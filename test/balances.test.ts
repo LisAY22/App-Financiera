@@ -1,27 +1,9 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { createTestDb, seedUser, USER_ID, type TestDb } from "./helpers/db";
+import { seedUser, USER_ID, type TestDb } from "./helpers/db";
+import { installTestDb } from "./helpers/mock-db";
 import * as schema from "@/db/schema";
 
-/**
- * Los módulos de consulta importan `db` desde "@/db", que exige DATABASE_URL y
- * habla con Neon. Aquí se sustituye por la instancia de PGlite para poder
- * ejercitar el SQL de verdad, con sus CHECK y su `date_trunc`.
- */
-const holder = vi.hoisted(() => ({
-  db: null as unknown as TestDb,
-  rawRows: null as unknown as (query: unknown) => Promise<unknown[]>,
-}));
-
-vi.mock("@/db", () => ({
-  db: new Proxy({} as Record<string | symbol, unknown>, {
-    get(_target, prop) {
-      const value = (holder.db as unknown as Record<string | symbol, unknown>)[prop];
-      return typeof value === "function" ? value.bind(holder.db) : value;
-    },
-  }),
-  rawRows: (query: unknown) => holder.rawRows(query),
-  schema,
-}));
+vi.mock("@/db", async () => (await import("./helpers/mock-db")).dbModule);
 
 const { getAccountsWithBalances, getNetWorth } = await import("@/lib/queries/balances");
 const { getNetWorthSeries } = await import("@/lib/queries/analytics");
@@ -42,10 +24,7 @@ const IDS = {
 let db: TestDb;
 
 beforeAll(async () => {
-  const test = await createTestDb();
-  db = test.db;
-  holder.db = test.db;
-  holder.rawRows = test.rawRows as never;
+  db = (await installTestDb()).db;
 
   await seedUser(db);
 

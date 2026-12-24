@@ -33,7 +33,11 @@ export function AccountActions({ account }: { account: Account }) {
 
   function handleUnarchive() {
     startTransition(async () => {
-      await unarchiveAccount(account.id);
+      const result = await unarchiveAccount(account.id);
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
       toast.success("Cuenta restaurada");
     });
   }

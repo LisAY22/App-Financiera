@@ -1,14 +1,25 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
-import { and, eq, or, sql } from "drizzle-orm";
-import { db } from "@/db";
+import { and, eq, sql } from "drizzle-orm";
+import { db, rawRows } from "@/db";
 import { accounts, transactions, transactionSplits } from "@/db/schema";
 import { requireUserId } from "@/auth";
 import { ensureCategory, INTEREST_CATEGORY } from "@/db/seed-defaults";
-import { ensureEnumValues, isMissingEnumValue } from "@/db/ensure-enums";
+import { isMissingEnumValue, withEnumRepair } from "@/db/ensure-enums";
 import { accountSchema, recordInterestSchema } from "@/lib/validation/schemas";
-import { fail, fromZod, newId, nullIfEmpty, ok, type ActionResult } from "./_shared";
+import { OWNERSHIP_MESSAGES } from "@/lib/queries/ownership";
+import {
+  fail,
+  failFromDb,
+  fromZod,
+  newId,
+  nullIfEmpty,
+  ok,
+  revalidateAll,
+  type ActionResult,
+} from "./_shared";
+
+const NOT_YOURS = OWNERSHIP_MESSAGES.account;
 
 export async function saveAccount(input: unknown): Promise<ActionResult<{ id: string }>> {
   const userId = await requireUserId();
@@ -32,16 +43,16 @@ export async function saveAccount(input: unknown): Promise<ActionResult<{ id: st
     interestStartDate: data.interestEnabled ? (data.interestStartDate ?? null) : null,
   };
 
-  const accountId = data.id;
-  const id = accountId ?? newId();
+  const editingId = data.id;
+  const id = editingId ?? newId();
 
   /** Devuelve cuántas filas tocó: 0 al editar significa que no es tuya. */
   const write = async (): Promise<number> => {
-    if (accountId) {
+    if (editingId) {
       const updated = await db
         .update(accounts)
         .set(values)
-        .where(and(eq(accounts.id, accountId), eq(accounts.userId, userId)))
+        .where(and(eq(accounts.id, editingId), eq(accounts.userId, userId)))
         .returning({ id: accounts.id });
       return updated.length;
     }
@@ -49,32 +60,46 @@ export async function saveAccount(input: unknown): Promise<ActionResult<{ id: st
     return 1;
   };
 
-  // Un error de base de datos que se escapa de una Server Action tumba la
-  // página entera («This page couldn't load»). Aquí se atrapa siempre y se
-  // devuelve como mensaje del formulario.
-  let written = 0;
+  let written: number;
   try {
-    try {
-      written = await write();
-    } catch (error) {
-      // Base sin la migración de los tipos nuevos (fondo de emergencia,
-      // interés simple, capitalización semestral): se agregan y se reintenta.
-      if (!isMissingEnumValue(error)) throw error;
-      await ensureEnumValues();
-      written = await write();
-    }
+    // Base sin la migración de los tipos nuevos (fondo de emergencia, interés
+    // simple, capitalización semestral): se agregan y se reintenta.
+    written = await withEnumRepair(write);
   } catch (error) {
-    console.error("saveAccount", error);
-    return fail(
-      isMissingEnumValue(error)
-        ? "La base de datos no está actualizada. Aplica las migraciones (npm run db:push) e intenta de nuevo."
-        : "No se pudo guardar la cuenta. Intenta de nuevo.",
+    if (isMissingEnumValue(error)) {
+      console.error("saveAccount", error);
+      return fail(
+        "La base de datos no está actualizada. Aplica las migraciones (npm run db:push) e intenta de nuevo.",
+      );
+    }
+    return failFromDb(
+      "saveAccount",
+      error,
+      { accounts_rate_range: "La tasa anual debe estar entre 0 y 100 %" },
+      "No se pudo guardar la cuenta. Intenta de nuevo.",
     );
   }
 
-  if (written === 0) return fail("Esa cuenta no existe o no es tuya");
-  revalidatePath("/", "layout");
+  if (written === 0) return fail(NOT_YOURS);
+  revalidateAll();
   return ok({ id });
+}
+
+/** ¿Algún movimiento o cuota cobrada apunta a esta cuenta? */
+async function accountHasHistory(userId: string, accountId: string): Promise<boolean> {
+  const [row] = await rawRows<{ used: boolean }>(sql`
+    SELECT
+      EXISTS (
+        SELECT 1 FROM ${transactions} t
+        WHERE t.user_id = ${userId}
+          AND (t.from_account_id = ${accountId} OR t.to_account_id = ${accountId})
+      )
+      OR EXISTS (
+        SELECT 1 FROM ${transactionSplits} s
+        WHERE s.user_id = ${userId} AND s.settled_account_id = ${accountId}
+      ) AS used
+  `);
+  return Boolean(row?.used);
 }
 
 /**
@@ -86,55 +111,26 @@ export async function saveAccount(input: unknown): Promise<ActionResult<{ id: st
  */
 export async function deleteAccount(id: string): Promise<ActionResult> {
   const userId = await requireUserId();
+  const mine = and(eq(accounts.id, id), eq(accounts.userId, userId));
 
-  const [{ count }] = await db
-    .select({ count: sql<number>`COUNT(*)`.mapWith(Number) })
-    .from(transactions)
-    .where(
-      and(
-        eq(transactions.userId, userId),
-        or(eq(transactions.fromAccountId, id), eq(transactions.toAccountId, id)),
-      ),
-    );
+  const touched = (await accountHasHistory(userId, id))
+    ? await db.update(accounts).set({ archived: true }).where(mine).returning({ id: accounts.id })
+    : await db.delete(accounts).where(mine).returning({ id: accounts.id });
 
-  const [{ splitCount }] = await db
-    .select({ splitCount: sql<number>`COUNT(*)`.mapWith(Number) })
-    .from(transactionSplits)
-    .where(
-      and(
-        eq(transactionSplits.userId, userId),
-        eq(transactionSplits.settledAccountId, id),
-      ),
-    );
-
-  if (count > 0 || splitCount > 0) {
-    const archived = await db
-      .update(accounts)
-      .set({ archived: true })
-      .where(and(eq(accounts.id, id), eq(accounts.userId, userId)))
-      .returning({ id: accounts.id });
-    if (archived.length === 0) return fail("Esa cuenta no existe o no es tuya");
-    revalidatePath("/", "layout");
-    return ok();
-  }
-
-  const deleted = await db
-    .delete(accounts)
-    .where(and(eq(accounts.id, id), eq(accounts.userId, userId)))
-    .returning({ id: accounts.id });
-  if (deleted.length === 0) return fail("Esa cuenta no existe o no es tuya");
-
-  revalidatePath("/", "layout");
+  if (touched.length === 0) return fail(NOT_YOURS);
+  revalidateAll();
   return ok();
 }
 
 export async function unarchiveAccount(id: string): Promise<ActionResult> {
   const userId = await requireUserId();
-  await db
+  const updated = await db
     .update(accounts)
     .set({ archived: false })
-    .where(and(eq(accounts.id, id), eq(accounts.userId, userId)));
-  revalidatePath("/", "layout");
+    .where(and(eq(accounts.id, id), eq(accounts.userId, userId)))
+    .returning({ id: accounts.id });
+  if (updated.length === 0) return fail(NOT_YOURS);
+  revalidateAll();
   return ok();
 }
 
@@ -157,7 +153,7 @@ export async function recordInterest(input: unknown): Promise<ActionResult> {
     .from(accounts)
     .where(and(eq(accounts.id, accountId), eq(accounts.userId, userId)))
     .limit(1);
-  if (!account) return fail("Esa cuenta no existe o no es tuya");
+  if (!account) return fail(NOT_YOURS);
 
   const categoryId = await ensureCategory(userId, INTEREST_CATEGORY, "income");
 
@@ -172,6 +168,6 @@ export async function recordInterest(input: unknown): Promise<ActionResult> {
     toAccountId: accountId,
   });
 
-  revalidatePath("/", "layout");
+  revalidateAll();
   return ok();
 }

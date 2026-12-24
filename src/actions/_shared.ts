@@ -1,4 +1,5 @@
 import "server-only";
+import { revalidatePath } from "next/cache";
 import type { z } from "zod";
 import type { BatchItem } from "drizzle-orm/batch";
 
@@ -57,4 +58,52 @@ export function newId(): string {
 export function nullIfEmpty(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
   return trimmed ? trimmed : null;
+}
+
+/**
+ * Cualquier escritura cambia saldos, análisis y deudas a la vez, porque todo se
+ * deriva de las mismas tablas. Revalidar por separado dejaría vistas viejas, así
+ * que todas las acciones revalidan el layout completo.
+ */
+export function revalidateAll(): void {
+  revalidatePath("/", "layout");
+}
+
+/**
+ * ¿El error (o alguno de sus `cause`) menciona `needle`?
+ *
+ * Drizzle envuelve el error del driver, y el nombre de la restricción violada
+ * puede venir en `message`, en `constraint` o en el error interno. Revisar solo
+ * el nivel de arriba hace que la traducción falle en silencio según el driver.
+ */
+export function errorMentions(error: unknown, needle: string): boolean {
+  for (let e: unknown = error, depth = 0; e && depth < 4; depth++) {
+    const err = e as { message?: unknown; constraint?: unknown; cause?: unknown };
+    if (typeof err.message === "string" && err.message.includes(needle)) return true;
+    if (typeof err.constraint === "string" && err.constraint.includes(needle)) return true;
+    if (typeof e === "string" && e.includes(needle)) return true;
+    e = err.cause;
+  }
+  return false;
+}
+
+/**
+ * Traduce un error de base de datos a un mensaje para el formulario.
+ *
+ * `known` mapea el nombre de una restricción a su mensaje. Si ninguna coincide
+ * se devuelve `fallback`. Un error que se escapa de una Server Action tumba la
+ * página entera («This page couldn't load»), así que se registra en el log y se
+ * devuelve siempre como `fail(...)`.
+ */
+export function failFromDb(
+  scope: string,
+  error: unknown,
+  known: Record<string, string>,
+  fallback: string,
+): ActionResult<never> {
+  for (const [constraint, message] of Object.entries(known)) {
+    if (errorMentions(error, constraint)) return fail(message);
+  }
+  console.error(scope, error);
+  return fail(fallback);
 }

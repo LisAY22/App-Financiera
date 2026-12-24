@@ -1,6 +1,5 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
@@ -17,7 +16,10 @@ import {
   settingsSchema,
   settleSplitSchema,
 } from "@/lib/validation/schemas";
-import { fail, fromZod, newId, ok, type ActionResult } from "./_shared";
+import { findOwnershipProblem, OWNERSHIP_MESSAGES } from "@/lib/queries/ownership";
+import { fail, failFromDb, fromZod, newId, ok, revalidateAll, type ActionResult } from "./_shared";
+
+const SPLIT_NOT_YOURS = "Esa cuota no existe o no es tuya";
 
 /* ------------------------------------------------------------------ *
  * Categorías
@@ -46,20 +48,22 @@ export async function saveCategory(input: unknown): Promise<ActionResult<{ id: s
         .where(and(eq(categories.id, data.id), eq(categories.userId, userId)))
         .returning({ id: categories.id });
       if (updated.length === 0) return fail("Esa categoría no existe o no es tuya");
-      revalidatePath("/", "layout");
+      revalidateAll();
       return ok({ id: data.id });
     }
 
     const id = newId();
     await db.insert(categories).values({ ...values, id });
-    revalidatePath("/", "layout");
+    revalidateAll();
     return ok({ id });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes("categories_user_name_kind_idx")) {
-      return fail(`Ya tienes una categoría de ${data.kind === "income" ? "ingreso" : "egreso"} llamada "${data.name}"`);
-    }
-    throw error;
+    const kind = data.kind === "income" ? "ingreso" : "egreso";
+    return failFromDb(
+      "saveCategory",
+      error,
+      { categories_user_name_kind_idx: `Ya tienes una categoría de ${kind} llamada "${data.name}"` },
+      "No se pudo guardar la categoría. Intenta de nuevo.",
+    );
   }
 }
 
@@ -77,18 +81,14 @@ export async function deleteCategory(id: string): Promise<ActionResult> {
     .from(transactions)
     .where(and(eq(transactions.userId, userId), eq(transactions.categoryId, id)));
 
-  if (count > 0) {
-    await db
-      .update(categories)
-      .set({ archived: true })
-      .where(and(eq(categories.id, id), eq(categories.userId, userId)));
-  } else {
-    await db
-      .delete(categories)
-      .where(and(eq(categories.id, id), eq(categories.userId, userId)));
-  }
+  const mine = and(eq(categories.id, id), eq(categories.userId, userId));
+  const touched =
+    count > 0
+      ? await db.update(categories).set({ archived: true }).where(mine).returning({ id: categories.id })
+      : await db.delete(categories).where(mine).returning({ id: categories.id });
+  if (touched.length === 0) return fail(OWNERSHIP_MESSAGES.category);
 
-  revalidatePath("/", "layout");
+  revalidateAll();
   return ok();
 }
 
@@ -103,19 +103,32 @@ export async function savePerson(input: unknown): Promise<ActionResult<{ id: str
   if (!parsed.success) return fromZod(parsed.error);
   const data = parsed.data;
 
-  if (data.id) {
-    await db
-      .update(people)
-      .set({ name: data.name, color: data.color ?? null })
-      .where(and(eq(people.id, data.id), eq(people.userId, userId)));
-    revalidatePath("/", "layout");
-    return ok({ id: data.id });
-  }
+  const values = { name: data.name, color: data.color ?? null };
 
-  const id = newId();
-  await db.insert(people).values({ id, userId, name: data.name, color: data.color ?? null });
-  revalidatePath("/", "layout");
-  return ok({ id });
+  try {
+    if (data.id) {
+      const updated = await db
+        .update(people)
+        .set(values)
+        .where(and(eq(people.id, data.id), eq(people.userId, userId)))
+        .returning({ id: people.id });
+      if (updated.length === 0) return fail(OWNERSHIP_MESSAGES.person);
+      revalidateAll();
+      return ok({ id: data.id });
+    }
+
+    const id = newId();
+    await db.insert(people).values({ ...values, id, userId });
+    revalidateAll();
+    return ok({ id });
+  } catch (error) {
+    return failFromDb(
+      "savePerson",
+      error,
+      { people_user_name_idx: `Ya tienes a alguien llamado "${data.name}"` },
+      "No se pudo guardar a la persona. Intenta de nuevo.",
+    );
+  }
 }
 
 /* ------------------------------------------------------------------ *
@@ -136,6 +149,9 @@ export async function settleSplit(input: unknown): Promise<ActionResult> {
   if (!parsed.success) return fromZod(parsed.error);
   const data = parsed.data;
 
+  const problem = await findOwnershipProblem(userId, { accounts: [data.settledAccountId] });
+  if (problem) return fail(problem);
+
   const updated = await db
     .update(transactionSplits)
     .set({
@@ -148,9 +164,9 @@ export async function settleSplit(input: unknown): Promise<ActionResult> {
     )
     .returning({ id: transactionSplits.id });
 
-  if (updated.length === 0) return fail("Esa cuota no existe o no es tuya");
+  if (updated.length === 0) return fail(SPLIT_NOT_YOURS);
 
-  revalidatePath("/", "layout");
+  revalidateAll();
   return ok();
 }
 
@@ -158,12 +174,14 @@ export async function settleSplit(input: unknown): Promise<ActionResult> {
 export async function unsettleSplit(splitId: string): Promise<ActionResult> {
   const userId = await requireUserId();
 
-  await db
+  const updated = await db
     .update(transactionSplits)
     .set({ status: "pending", settledAccountId: null, settledDate: null })
-    .where(and(eq(transactionSplits.id, splitId), eq(transactionSplits.userId, userId)));
+    .where(and(eq(transactionSplits.id, splitId), eq(transactionSplits.userId, userId)))
+    .returning({ id: transactionSplits.id });
+  if (updated.length === 0) return fail(SPLIT_NOT_YOURS);
 
-  revalidatePath("/", "layout");
+  revalidateAll();
   return ok();
 }
 
@@ -178,14 +196,12 @@ export async function saveSettings(input: unknown): Promise<ActionResult> {
   if (!parsed.success) return fromZod(parsed.error);
   const data = parsed.data;
 
+  const values = { currency: data.currency.toUpperCase(), locale: data.locale };
   await db
     .insert(userSettings)
-    .values({ userId, currency: data.currency.toUpperCase(), locale: data.locale })
-    .onConflictDoUpdate({
-      target: userSettings.userId,
-      set: { currency: data.currency.toUpperCase(), locale: data.locale },
-    });
+    .values({ userId, ...values })
+    .onConflictDoUpdate({ target: userSettings.userId, set: values });
 
-  revalidatePath("/", "layout");
+  revalidateAll();
   return ok();
 }

@@ -1,23 +1,9 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { createTestDb, seedUser, USER_ID, type TestDb } from "./helpers/db";
+import { seedUser, USER_ID } from "./helpers/db";
+import { installTestDb } from "./helpers/mock-db";
 import * as schema from "@/db/schema";
 
-/** Mismo truco que en balances.test.ts: `@/db` apunta a PGlite. */
-const holder = vi.hoisted(() => ({
-  db: null as unknown as TestDb,
-  rawRows: null as unknown as (query: unknown) => Promise<unknown[]>,
-}));
-
-vi.mock("@/db", () => ({
-  db: new Proxy({} as Record<string | symbol, unknown>, {
-    get(_target, prop) {
-      const value = (holder.db as unknown as Record<string | symbol, unknown>)[prop];
-      return typeof value === "function" ? value.bind(holder.db) : value;
-    },
-  }),
-  rawRows: (query: unknown) => holder.rawRows(query),
-  schema,
-}));
+vi.mock("@/db", async () => (await import("./helpers/mock-db")).dbModule);
 
 const { getNetWorth } = await import("@/lib/queries/balances");
 const { getAverageMonthlyExpense } = await import("@/lib/queries/analytics");
@@ -30,9 +16,7 @@ const IDS = {
 };
 
 beforeAll(async () => {
-  const test = await createTestDb();
-  holder.db = test.db;
-  holder.rawRows = test.rawRows as never;
+  const test = await installTestDb();
 
   await seedUser(test.db);
 
