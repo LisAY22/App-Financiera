@@ -1,23 +1,10 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { createTestDb, seedUser, USER_ID, type TestDb } from "./helpers/db";
+import { seedUser, USER_ID, type TestDb } from "./helpers/db";
+import { installTestDb } from "./helpers/mock-db";
 import * as schema from "@/db/schema";
 
-const holder = vi.hoisted(() => ({
-  db: null as unknown as TestDb,
-  rawRows: null as unknown as (query: unknown) => Promise<unknown[]>,
-}));
-
-vi.mock("@/db", () => ({
-  db: new Proxy({} as Record<string | symbol, unknown>, {
-    get(_target, prop) {
-      const value = (holder.db as unknown as Record<string | symbol, unknown>)[prop];
-      return typeof value === "function" ? value.bind(holder.db) : value;
-    },
-  }),
-  rawRows: (query: unknown) => holder.rawRows(query),
-  schema,
-}));
+vi.mock("@/db", async () => (await import("./helpers/mock-db")).dbModule);
 
 const { getCategoryBreakdown, getIncomeExpenseSeries, getKpis } = await import(
   "@/lib/queries/analytics"
@@ -43,10 +30,7 @@ const FEBRERO = { from: "2026-02-01", to: "2026-02-28" };
 let db: TestDb;
 
 beforeAll(async () => {
-  const test = await createTestDb();
-  db = test.db;
-  holder.db = test.db;
-  holder.rawRows = test.rawRows as never;
+  db = (await installTestDb()).db;
 
   await seedUser(db);
 
@@ -241,9 +225,22 @@ describe("regla 3: los pagos de deuda no se cuentan dos veces", () => {
   });
 
   it("proyecta cuándo quedas libre a tu ritmo real de pago", async () => {
-    const projection = await getPayoffProjection(USER_ID);
+    // La fecha de referencia es explícita: con la fecha real, los pagos de
+    // marzo salen de la ventana de 6 meses y el test caducaba solo.
+    const projection = await getPayoffProjection(USER_ID, "2026-03-31");
     expect(projection.totalRemaining).toBe(210_000);
-    expect(projection.monthsToFree).toBeGreaterThan(0);
+    // Un solo mes con pagos (50000 + 20000): 210000 / 70000 = 3 meses.
+    expect(projection.avgMonthlyPayment).toBe(70_000);
+    expect(projection.monthsToFree).toBe(3);
+    // addMonths respeta el fin de mes: 31 mar + 3 meses = 30 jun.
+    expect(projection.estimatedDate).toBe("2026-06-30");
+  });
+
+  it("ignora los pagos que quedan fuera de la ventana de 6 meses", async () => {
+    const projection = await getPayoffProjection(USER_ID, "2027-01-15");
+    expect(projection.avgMonthlyPayment).toBe(0);
+    expect(projection.monthsToFree).toBeNull();
+    expect(projection.estimatedDate).toBeNull();
   });
 });
 

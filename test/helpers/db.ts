@@ -49,3 +49,12 @@ export async function seedUser(db: TestDb) {
     .insert(schema.authUsers)
     .values({ id: USER_ID, name: "Prueba", email: "prueba@example.com" });
 }
+
+/** Segunda persona, para comprobar que nadie puede tocar los datos de otra. */
+export const OTHER_USER_ID = "user-other";
+
+export async function seedOtherUser(db: TestDb) {
+  await db
+    .insert(schema.authUsers)
+    .values({ id: OTHER_USER_ID, name: "Otra", email: "otra@example.com" });
+}
