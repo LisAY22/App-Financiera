@@ -25,6 +25,11 @@ pantalla las aplique y otra no.
 | **El gasto compartido cuenta neto desde el minuto uno** | [analytics.ts](src/lib/queries/analytics.ts) | La cuenta baja el bruto (lo que salió del banco), pero el análisis cuenta el neto. Cobrar una cuota mueve saldo y **no** reescribe un mes que ya pasó. |
 | **Los pagos de deuda no se cuentan dos veces** | [debt-rules.ts](src/lib/debt-rules.ts) | `counts_as_expense` se *deriva* del origen de la deuda, no es una casilla que se te pueda olvidar. |
 
+Y una cuarta, de seguridad: **cada id que una acción guarda se verifica como
+tuyo** ([ownership.ts](src/lib/queries/ownership.ts)). Las llaves foráneas solo
+garantizan que el id exista; sin esta comprobación, una petición manipulada de
+otra persona de `ALLOWED_EMAILS` podría registrar movimientos contra tus cuentas.
+
 Un detalle de la tercera: al crear una deuda, si ya existe un egreso de monto
 parecido en los últimos 60 días, la app lo detecta y te pregunta si es la compra
 que la originó. Si dices que sí, se vincula sola y sus pagos dejan de contar como
@@ -56,7 +61,7 @@ En [Google Cloud Console](https://console.cloud.google.com) → *APIs y servicio
 URIs de redirección autorizados:
 
 ```
-    http://localhost:3000/api/auth/callback/google
+http://localhost:3000/api/auth/callback/google
 https://TU-DOMINIO.vercel.app/api/auth/callback/google
 ```
 
@@ -109,11 +114,24 @@ como app y se abre sin barra de navegador.
 | `npm run dev` | Servidor de desarrollo |
 | `npm run build` | Build de producción |
 | `npm test` | Tests (Postgres real en memoria) |
-| `npm run typecheck` | TypeScript |
+| `npm run typecheck` | Genera los tipos de rutas de Next y corre TypeScript |
 | `npm run lint` | ESLint |
 | `npm run db:push` | Aplica el esquema a la base |
 | `npm run db:generate` | Genera una migración tras cambiar el esquema |
 | `npm run db:studio` | Explorador visual de la base |
+
+La CI de GitHub ([ci.yml](.github/workflows/ci.yml)) corre `typecheck`, `lint` y
+`test` en cada PR y en cada push a `main` y `develop`. No necesita secretos: los
+tests nunca tocan Neon.
+
+---
+
+## Documentación
+
+- [docs/arquitectura.md](docs/arquitectura.md) — mapa del código, el flujo de una
+  escritura, pertenencia, fechas y migraciones.
+- [docs/pruebas.md](docs/pruebas.md) — qué cubre cada test y cómo escribir uno
+  nuevo contra PGlite.
 
 ---
 
